@@ -3,7 +3,7 @@
 A single API in front of several model providers. Node backend plus a static dashboard.
 
 - **Live demo:** https://princ09.github.io/llm-gateway/ (pick "Live API" to use the Render backend)
-- **API:** https://llm-gateway-REPLACE.onrender.com/health
+- **API:** https://llm-gateway-7e2i.onrender.com/health
 
 ## What it does
 - **Routing:** cheapest-first or fastest-first, with automatic fallback to the next provider when one fails (returns 503 only if all fail).

@@ -10,7 +10,7 @@
 <h3>Responses</h3><pre id="log"></pre><h3>Stats</h3><div id="stats"></div>
 <script type="module">
 import {Gateway,defaultProviders} from './gateway.js';
-const API='https://llm-gateway-REPLACE.onrender.com',$=id=>document.getElementById(id);
+const API='https://llm-gateway-7e2i.onrender.com',$=id=>document.getElementById(id);
 const gw=new Gateway({providers:defaultProviders(),ratePerMin:30,burst:8,budgetTokens:2000});
 const live=()=>$('mode').value==='live';
 async function req(path,opt){$('st').textContent='working...';try{const r=await fetch(API+path,opt);const j=await r.json();$('st').textContent='';return{status:r.status,...j}}catch(e){$('st').textContent='API unreachable (server may be waking up, retry)';throw e}}
