@@ -1,0 +1,23 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>LLM gateway</title>
+<style>body{background:#0a192f;color:#ccd6f6;font:15px/1.5 monospace;max-width:900px;margin:24px auto;padding:0 16px}a{color:#64ffda}input,select,button{font:inherit;background:#112240;color:#ccd6f6;border:1px solid #233554;border-radius:4px;padding:6px}button{color:#64ffda;border-color:#64ffda;cursor:pointer}table{border-collapse:collapse;width:100%}td,th{border:1px solid #233554;padding:4px 8px;text-align:left}pre{background:#112240;padding:10px;border-radius:6px;overflow:auto}small{color:#8892b0}label{margin-right:12px}</style>
+<a href="https://princ09.github.io/projects.html">&larr; Projects</a> · <a href="https://github.com/princ09/llm-gateway">Code</a>
+<h1>LLM gateway</h1>
+<p>One endpoint in front of several model providers: routing (cheapest or fastest) with fallback, response cache, per-key token budget and rate limit, usage stats. The three providers here are <b>mocks</b> (deterministic echo), so no real model or paid API is called. The gateway logic is real.</p>
+<p>Engine: <select id="mode"><option value="local">In-browser</option><option value="live">Live API (Render free, first call ~50 s)</option></select> <small id="st"></small></p>
+<p>Strategy: <select id="strat"><option>cheapest</option><option>fastest</option></select>
+<label><input type="checkbox" class="dn" value="small-fast"> small-fast down</label><label><input type="checkbox" class="dn" value="mid"> mid down</label><label><input type="checkbox" class="dn" value="large"> large down</label></p>
+<p>API key: <input id="key" value="demo-key" size="12"> Prompt: <input id="p" size="40" value="Explain what a cache is"> <button id="go">Send</button> <button id="burst">Send 10 fast</button></p>
+<h3>Responses</h3><pre id="log"></pre><h3>Stats</h3><div id="stats"></div>
+<script type="module">
+import {Gateway,defaultProviders} from './gateway.js';
+const API='https://llm-gateway-REPLACE.onrender.com',$=id=>document.getElementById(id);
+const gw=new Gateway({providers:defaultProviders(),ratePerMin:30,burst:8,budgetTokens:2000});
+const live=()=>$('mode').value==='live';
+async function req(path,opt){$('st').textContent='working...';try{const r=await fetch(API+path,opt);const j=await r.json();$('st').textContent='';return{status:r.status,...j}}catch(e){$('st').textContent='API unreachable (server may be waking up, retry)';throw e}}
+async function admin(){const down={};document.querySelectorAll('.dn').forEach(c=>down[c.value]=c.checked);if(live())await req('/v1/admin',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({strategy:$('strat').value,down})});else{gw.strategy=$('strat').value;gw.providers.forEach(p=>p.down=down[p.name])}}
+async function send(prompt){await admin();const r=live()?await req('/v1/complete',{method:'POST',headers:{'content-type':'application/json','x-api-key':$('key').value},body:JSON.stringify({prompt})}):await gw.complete($('key').value,prompt);$('log').textContent=`${r.status} ${JSON.stringify(r)}\n`+$('log').textContent;await stats()}
+async function stats(){const s=live()?await req('/v1/stats'):gw.stats();const t=document.createElement('table');t.innerHTML='<tr><th>provider</th><th>requests</th><th>tokens</th><th>cost</th></tr>';for(const[k,v]of Object.entries(s.byProvider)){const r=t.insertRow();[k,v.requests,v.tokens,v.cost].forEach(x=>r.insertCell().textContent=x)}const i=document.createElement('p');i.textContent=`requests ${s.requests} | cache hits ${s.cacheHits} / misses ${s.cacheMisses} | keys: `+s.keys.map(k=>`${k.key} ${k.used}/${k.budget} tokens`).join(', ');$('stats').replaceChildren(t,i)}
+$('go').onclick=()=>send($('p').value);
+$('burst').onclick=async()=>{for(let i=0;i<10;i++)await send($('p').value+' '+i)};
+stats();
+</script></html>

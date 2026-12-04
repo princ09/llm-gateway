@@ -1,0 +1,20 @@
+import test from 'node:test'; import assert from 'node:assert/strict'; import http from 'node:http';
+import { Gateway, MockProvider, LRU, defaultProviders, countTokens } from '../docs/gateway.js'; import { handler } from '../server.js';
+test('cheapest strategy picks cheapest provider', async () => { const g = new Gateway({ providers: defaultProviders() }); const r = await g.complete('k', 'hello world'); assert.equal(r.provider, 'small-fast'); assert.ok(r.cost > 0); });
+test('fastest strategy', async () => { const ps = defaultProviders(); const g = new Gateway({ providers: ps, strategy: 'fastest' }); assert.equal((await g.complete('k', 'x y')).provider, 'small-fast'); });
+test('falls back when provider down', async () => { const ps = defaultProviders(); ps[0].down = true; const g = new Gateway({ providers: ps }); const r = await g.complete('k', 'hi there'); assert.equal(r.provider, 'mid'); assert.deepEqual(r.fallbackFrom, ['small-fast']); });
+test('all down gives 503', async () => { const ps = defaultProviders(); ps.forEach(p => p.down = true); const r = await new Gateway({ providers: ps }).complete('k', 'hi'); assert.equal(r.status, 503); assert.equal(r.tried.length, 3); });
+test('cache hit is free and normalised', async () => { const g = new Gateway({ providers: defaultProviders() }); await g.complete('k', 'Hello   World'); const r = await g.complete('k', 'hello world'); assert.equal(r.cached, true); assert.equal(r.tokens, 0); assert.equal(g.stats().cacheHits, 1); });
+test('rate limit then refill', async () => { let t = 0; const g = new Gateway({ providers: defaultProviders(), burst: 2, ratePerMin: 60, now: () => t }); await g.complete('k', 'a'); await g.complete('k', 'b'); const r = await g.complete('k', 'c'); assert.equal(r.status, 429); assert.ok(r.retryAfterSec >= 1); t += 2000; assert.equal((await g.complete('k', 'c')).status, 200); });
+test('rate limits are per key', async () => { const g = new Gateway({ providers: defaultProviders(), burst: 1, ratePerMin: 1 }); await g.complete('a', 'x'); assert.equal((await g.complete('a', 'y')).status, 429); assert.equal((await g.complete('b', 'y')).status, 200); });
+test('token budget enforced', async () => { const g = new Gateway({ providers: defaultProviders(), budgetTokens: 5, burst: 50 }); await g.complete('k', 'one two three four'); const r = await g.complete('k', 'something brand new'); assert.equal(r.status, 402); });
+test('validation and LRU eviction', async () => { assert.equal((await new Gateway({ providers: defaultProviders() }).complete('k', '')).status, 400); const l = new LRU(2); l.set('a', 1); l.set('b', 2); l.get('a'); l.set('c', 3); assert.equal(l.get('b'), undefined); assert.equal(l.get('a'), 1); assert.ok(countTokens('a b c') >= 3); });
+const call = (srv, method, path, body, hdr = {}) => new Promise(r => { const q = http.request({ port: srv.address().port, method, path, headers: { 'content-type': 'application/json', ...hdr } }, res => { let d = ''; res.on('data', c => d += c); res.on('end', () => r({ code: res.statusCode, json: JSON.parse(d || '{}') })); }); q.end(body && JSON.stringify(body)); });
+test('HTTP: complete, admin failover, stats', async () => {
+  const srv = http.createServer(handler).listen(0);
+  const a = await call(srv, 'POST', '/v1/complete', { prompt: 'explain caching briefly' }, { 'x-api-key': 'test1' }); assert.equal(a.code, 200); assert.equal(a.json.provider, 'small-fast');
+  await call(srv, 'POST', '/v1/admin', { down: { 'small-fast': true } });
+  const b = await call(srv, 'POST', '/v1/complete', { prompt: 'a different prompt entirely' }, { 'x-api-key': 'test1' }); assert.equal(b.json.provider, 'mid');
+  assert.equal((await call(srv, 'POST', '/v1/complete', {})).code, 400);
+  assert.ok((await call(srv, 'GET', '/v1/stats')).json.requests >= 2); srv.close();
+});
